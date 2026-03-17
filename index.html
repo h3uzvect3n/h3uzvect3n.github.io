@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>XYUTI TEMPLE</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Courier New', monospace; user-select: none; }
+        #ui { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; z-index: 2; }
+        #crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: rgba(255, 255, 255, 0.8); font-size: 24px; text-shadow: 1px 1px 0 #000; }
+        #hud-top { padding: 20px; background: rgba(0,0,0,0.5); display: inline-block; }
+        #hud-bottom { padding: 20px; display: flex; justify-content: space-between; align-items: flex-end; width: 100%; box-sizing: border-box; }
+        .hud-text { font-size: 48px; font-weight: bold; color: #ff3333; text-shadow: 2px 2px 0 #550000, -1px -1px 0 #000; }
+        .hud-stamina { color: #00bbff; text-shadow: 2px 2px 0 #005588, -1px -1px 0 #000; }
+        .hud-objective { font-size: 24px; color: #ffaa00; margin-bottom: 5px; text-shadow: 2px 2px 0 #000; }
+        .done { color: #00ff00; }
+        #run-banner { display: none; position: absolute; top: 20px; width: 100%; text-align: center; font-size: 60px; font-weight: bold; color: #ff0000; text-shadow: 3px 3px 0 #550000, -2px -2px 0 #000; z-index: 5; animation: pulseBanner 0.5s infinite alternate; pointer-events: none; }
+        @keyframes pulseBanner { from { transform: scale(1); } to { transform: scale(1.05); } }
+        #weapon-container { position: absolute; bottom: 0; right: 0; width: 100%; height: 100%; pointer-events: none; display: flex; justify-content: flex-end; align-items: flex-end; z-index: 1; padding-right: 15%; box-sizing: border-box; }
+        #weapon { height: 55vh; transform-origin: bottom right; transition: transform 0.08s ease-out; }
+        #blocker { position: absolute; width: 100%; height: 100%; background-color: rgba(0,0,0,0.9); display: flex; align-items: center; justify-content: center; text-align: center; color: white; cursor: pointer; z-index: 10; }
+        #win-screen { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(50, 200, 50, 0.85); align-items: center; justify-content: center; flex-direction: column; color: white; z-index: 20; text-shadow: 3px 3px 0 #000; }
+        #damage-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-color: red; opacity: 0; pointer-events: none; transition: opacity 0.1s; z-index: 3; }
+    </style>
+</head>
+<body>
+    <audio id="bg-music" loop><source src="soundtrack.mp3" type="audio/mpeg"></audio>
+    <audio id="enrage-music" loop><source src="soundtrack_enrage.mp3" type="audio/mpeg"></audio>
+
+    <div id="damage-overlay"></div>
+    <div id="run-banner">БЕГИ К АРТЕФАКТУ!</div>
+
+    <div id="win-screen">
+        <h1 style="font-size: 80px; margin: 0;">ПОБЕДА!</h1>
+        <h2>АРТЕФАКТ АКТИВИРОВАН</h2>
+        <p style="font-size: 24px; cursor: pointer;" onclick="location.reload()">Кликни для перезапуска</p>
+    </div>
+    
+    <div id="weapon-container"><img id="weapon" src="weapon.png" alt="Оружие" onerror="this.style.display='none'"></div>
+
+    <div id="ui">
+        <div id="hud-top">
+            <div id="obj-classic" class="hud-objective">Обычные: 0/15</div>
+            <div id="obj-dasher" class="hud-objective">Гонщики: 0/10</div>
+            <div id="obj-herman" class="hud-objective">Танки: 0/5</div>
+        </div>
+        <div id="crosshair">+</div>
+        <div id="hud-bottom">
+            <div class="hud-text">HP: <span id="hp">100</span></div>
+            <div class="hud-text hud-stamina">STM: <span id="stamina" style="transition: color 0.3s;">100</span></div>
+        </div>
+    </div>
+    
+    <div id="blocker">
+        <div>
+            <span style="font-size:40px; color: #ffaa00; font-weight: bold;">XYUTI TEMPLE</span><br><br>
+            <span style="font-size:24px">Убивай врагов и найди артефакт. Red Bull восстанавливает силы.</span><br><br>
+            WASD - Движение | SHIFT - Бег<br>
+            Мышь - Осмотр | ЛКМ - Стрельба<br><br>
+            <span style="font-size:16px; color: #aaa;">Кликни, чтобы начать</span>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
+
+    <script>
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x333333);
+        scene.fog = new THREE.FogExp2(0x333333, 0.015); 
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 150);
+        scene.add(camera);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const textureLoader = new THREE.TextureLoader();
+        const canTex = textureLoader.load('redbull.jpg');
+        const artifactTex = textureLoader.load('artifact.jpg'); 
+        const classicTex = textureLoader.load('enemy.jpg');
+        const dasherTex = textureLoader.load('dasher.jpg'); 
+        const hermanTex = textureLoader.load('herman.jpg'); 
+        
+        const floorTex = textureLoader.load('floor.jpg');
+        floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(40, 40); 
+        const wallTex = textureLoader.load('wall.jpg');
+        wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping; wallTex.repeat.set(1, 1); 
+        const ceilingTex = textureLoader.load('ceiling.jpg');
+        ceilingTex.wrapS = ceilingTex.wrapT = THREE.RepeatWrapping; ceilingTex.repeat.set(40, 40); 
+
+        const poster1Tex = textureLoader.load('poster1.jpg');
+        const poster2Tex = textureLoader.load('poster2.jpg');
+        const posterEvilTex = textureLoader.load('poster_evil.jpg');
+
+        const controls = new THREE.PointerLockControls(camera, document.body);
+        const blocker = document.getElementById('blocker');
+        const bgMusic = document.getElementById('bg-music');
+        const enrageMusic = document.getElementById('enrage-music');
+        let gameActive = false;
+
+        blocker.addEventListener('click', () => { if(document.getElementById('win-screen').style.display !== 'flex') controls.lock(); });
+        controls.addEventListener('lock', () => { 
+            blocker.style.display = 'none'; gameActive = true; 
+            if(phase2) enrageMusic.play().catch(()=>{}); else bgMusic.play().catch(()=>{});
+        });
+        controls.addEventListener('unlock', () => { 
+            if(document.getElementById('win-screen').style.display !== 'flex') blocker.style.display = 'flex'; 
+            gameActive = false; bgMusic.pause(); enrageMusic.pause();
+        });
+
+        const moveState = { forward: false, backward: false, left: false, right: false, sprint: false };
+        const velocity = new THREE.Vector3(); const direction = new THREE.Vector3();
+
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'KeyW') moveState.forward = true; if (e.code === 'KeyS') moveState.backward = true;
+            if (e.code === 'KeyA') moveState.left = true; if (e.code === 'KeyD') moveState.right = true;
+            if (e.code === 'ShiftLeft') moveState.sprint = true;
+        });
+        document.addEventListener('keyup', (e) => {
+            if (e.code === 'KeyW') moveState.forward = false; if (e.code === 'KeyS') moveState.backward = false;
+            if (e.code === 'KeyA') moveState.left = false; if (e.code === 'KeyD') moveState.right = false;
+            if (e.code === 'ShiftLeft') moveState.sprint = false;
+        });
+
+        const MAZE_SIZE = 21; 
+        const map = Array(MAZE_SIZE).fill().map(() => Array(MAZE_SIZE).fill(1));
+        
+        function carvePaths(x, y) {
+            map[y][x] = 0;
+            const dirs = [[0,-2], [0,2], [-2,0], [2,0]].sort(() => Math.random() - 0.5);
+            for (let [dx, dy] of dirs) {
+                let nx = x + dx, ny = y + dy;
+                if (nx > 0 && nx < MAZE_SIZE-1 && ny > 0 && ny < MAZE_SIZE-1 && map[ny][nx] === 1) {
+                    map[y+dy/2][x+dx/2] = 0; carvePaths(nx, ny);
+                }
+            }
+        }
+        carvePaths(1, 1); 
+
+        for(let i=0; i < 30; i++) {
+            let rx = Math.floor(Math.random() * (MAZE_SIZE-2)) + 1;
+            let ry = Math.floor(Math.random() * (MAZE_SIZE-2)) + 1;
+            map[ry][rx] = 0;
+        }
+
+        const TILE_SIZE = 10; const MAP_WORLD_SIZE = MAZE_SIZE * TILE_SIZE;
+        const wallsBoxes = []; const emptySpaces = []; const levelLights = []; 
+
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(MAP_WORLD_SIZE, MAP_WORLD_SIZE), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.4, color: 0xcccccc }));
+        floor.rotation.x = -Math.PI / 2; scene.add(floor);
+        const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(MAP_WORLD_SIZE, MAP_WORLD_SIZE), new THREE.MeshStandardMaterial({ map: ceilingTex, roughness: 0.9, color: 0x888888 }));
+        ceiling.rotation.x = Math.PI / 2; ceiling.position.y = 10; scene.add(ceiling);
+
+        const wallGeo = new THREE.BoxGeometry(TILE_SIZE, 10, TILE_SIZE);
+        const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.8 });
+        
+        const posterGeo = new THREE.PlaneGeometry(3, 4); 
+        const posterMat1 = new THREE.MeshStandardMaterial({ map: poster1Tex, roughness: 0.5 });
+        const posterMat2 = new THREE.MeshStandardMaterial({ map: poster2Tex, roughness: 0.5 });
+
+        const offset = MAP_WORLD_SIZE / 2;
+
+        for(let r=0; r<MAZE_SIZE; r++) {
+            for(let c=0; c<MAZE_SIZE; c++) {
+                const posX = c * TILE_SIZE - offset + (TILE_SIZE/2);
+                const posZ = r * TILE_SIZE - offset + (TILE_SIZE/2);
+
+                if (map[r][c] === 1) {
+                    const wall = new THREE.Mesh(wallGeo, wallMat);
+                    wall.position.set(posX, 5, posZ); scene.add(wall);
+                    wallsBoxes.push(new THREE.Box3().setFromObject(wall));
+
+                    const posterChance = 0.15; 
+                    
+                    function addPoster(baseX, baseY, baseZ, rotY, isAxisX) {
+                        const mat = Math.random() > 0.5 ? posterMat1 : posterMat2;
+                        const poster = new THREE.Mesh(posterGeo, mat);
+                        
+                        const shift = (Math.random() - 0.5) * 2.5; 
+                        const finalX = isAxisX ? baseX + shift : baseX;
+                        const finalZ = !isAxisX ? baseZ + shift : baseZ;
+                        const finalY = baseY + (Math.random() - 0.5) * 1.5; 
+
+                        poster.position.set(finalX, finalY, finalZ);
+                        poster.rotation.y = rotY;
+                        poster.rotation.z = (Math.random() - 0.5) * 0.15;
+                        
+                        scene.add(poster);
+                    }
+
+                    if (r > 0 && map[r-1][c] === 0 && Math.random() < posterChance) addPoster(posX, 5, posZ - 5.01, Math.PI, true);
+                    if (r < MAZE_SIZE-1 && map[r+1][c] === 0 && Math.random() < posterChance) addPoster(posX, 5, posZ + 5.01, 0, true);
+                    if (c > 0 && map[r][c-1] === 0 && Math.random() < posterChance) addPoster(posX - 5.01, 5, posZ, -Math.PI / 2, false);
+                    if (c < MAZE_SIZE-1 && map[r][c+1] === 0 && Math.random() < posterChance) addPoster(posX + 5.01, 5, posZ, Math.PI / 2, false);
+
+                } else if(r > 0 && r < MAZE_SIZE-1 && c > 0 && c < MAZE_SIZE-1) {
+                    emptySpaces.push({ x: posX, z: posZ });
+                }
+            }
+        }
+
+        const startX = 1 * TILE_SIZE - offset + (TILE_SIZE/2); const startZ = 1 * TILE_SIZE - offset + (TILE_SIZE/2);
+        camera.position.set(startX, 1.6, startZ);
+        const ambientLight = new THREE.AmbientLight(0x777777); scene.add(ambientLight); 
+        
+        for(let i=0; i<15; i++) {
+            const spot = emptySpaces[Math.floor(Math.random() * emptySpaces.length)];
+            const light = new THREE.PointLight(0xffeedd, 1.5, 40); light.position.set(spot.x, 8, spot.z);
+            scene.add(light); levelLights.push(light); 
+        }
+
+        const muzzleFlash = new THREE.PointLight(0xffaa00, 0, 15); muzzleFlash.position.set(0, 0, -1); camera.add(muzzleFlash);
+
+        // -- ФОНАРИК (НОВАЯ МЕХАНИКА) --
+        // THREE.SpotLight - это конусный свет, идеально подходит для фонарика
+        const flashlight = new THREE.SpotLight(0xffffff, 2, 50, Math.PI / 6, 0.5); 
+        flashlight.position.set(0, 0, 0); // Центр относительно камеры
+        
+        // Фонарику нужна цель, чтобы светить. Создаем невидимый объект впереди камеры.
+        const flashlightTarget = new THREE.Object3D();
+        flashlightTarget.position.set(0, 0, -1); // 1 метр впереди камеры локально
+        camera.add(flashlightTarget); 
+        flashlight.target = flashlightTarget;
+
+        camera.add(flashlight); // Привязываем фонарик к камере, чтобы он двигался с ней
+
+        let playerHP = 100, playerStamina = 100, phase2 = false, artifactSpawned = false, isSprinting = false; 
+        const targets = { classic: 15, dasher: 10, herman: 5 }; const kills = { classic: 0, dasher: 0, herman: 0 };
+        const hpElement = document.getElementById('hp'); const staminaElement = document.getElementById('stamina');
+        const damageOverlay = document.getElementById('damage-overlay'); const weaponImg = document.getElementById('weapon');
+
+        function updateHP(amount) {
+            playerHP = Math.max(0, Math.min(100, playerHP + amount)); hpElement.innerText = playerHP;
+            if(amount < 0) { damageOverlay.style.opacity = 0.5; setTimeout(() => damageOverlay.style.opacity = 0, 100); }
+            if(playerHP === 0) { gameActive = false; controls.unlock(); alert("Ты погиб! Орда сожрала тебя..."); location.reload(); }
+        }
+
+        function updateObjectivesUI() {
+            const elC = document.getElementById('obj-classic'), elD = document.getElementById('obj-dasher'), elH = document.getElementById('obj-herman');
+            elC.innerText = `Обычные: ${kills.classic}/${targets.classic}`; if(kills.classic >= targets.classic) elC.classList.add('done');
+            elD.innerText = `Гонщики: ${kills.dasher}/${targets.dasher}`; if(kills.dasher >= targets.dasher) elD.classList.add('done');
+            elH.innerText = `Танки: ${kills.herman}/${targets.herman}`; if(kills.herman >= targets.herman) elH.classList.add('done');
+        }
+
+        function getSafeSpawnSpot(isArtifact = false) {
+            let bestSpot, maxDistToOthers = -1;
+            for(let i=0; i < 40; i++) {
+                let spot = emptySpaces[Math.floor(Math.random() * emptySpaces.length)];
+                if (Math.hypot(spot.x - startX, spot.z - startZ) < 40) continue; 
+                if (Math.hypot(spot.x - camera.position.x, spot.z - camera.position.z) < 25) continue;
+                if (isArtifact) return spot; 
+
+                let minDistToBot = 9999;
+                for(let e of enemies) minDistToBot = Math.min(minDistToBot, Math.hypot(spot.x - e.mesh.position.x, spot.z - e.mesh.position.z));
+                if (minDistToBot > 15) return spot;
+                if (minDistToBot > maxDistToOthers) { maxDistToOthers = minDistToBot; bestSpot = spot; }
+            }
+            return bestSpot || emptySpaces[Math.floor(Math.random() * emptySpaces.length)];
+        }
+
+        const artGeo = new THREE.BoxGeometry(2, 2, 2); 
+        const artMat = new THREE.MeshStandardMaterial({ map: artifactTex, color: 0xffffff, metalness: 0.8, roughness: 0.2, emissive: 0x555555 });
+        const artifact = new THREE.Mesh(artGeo, artMat); const artLight = new THREE.PointLight(0x00ff00, 2, 20);
+
+        const arrowGroup = new THREE.Group(); const arrowGeo = new THREE.ConeGeometry(0.1, 0.4, 8); arrowGeo.rotateX(Math.PI / 2); 
+        const arrowMat = new THREE.MeshBasicMaterial({ color: 0x00ff00, depthTest: false, transparent: true, opacity: 0.7 });
+        const arrow = new THREE.Mesh(arrowGeo, arrowMat); arrow.renderOrder = 999; arrowGroup.add(arrow); scene.add(arrowGroup); arrowGroup.visible = false;
+
+        function spawnArtifact() {
+            artifactSpawned = true; phase2 = true;
+            bgMusic.pause(); enrageMusic.currentTime = 0; enrageMusic.play().catch(()=>{});
+            document.getElementById('run-banner').style.display = 'block'; arrowGroup.visible = true; 
+
+            posterMat1.map = posterEvilTex; posterMat1.needsUpdate = true;
+            posterMat2.map = posterEvilTex; posterMat2.needsUpdate = true;
+
+            // ОБРАТНО ТЕМНЕЕ (СДЕЛАЛ ГЛУБОКИЙ ЧЕРНО-КРАСНЫЙ ХОРРОР)
+            scene.background.setHex(0x110000); 
+            scene.fog.color.setHex(0x110000); 
+            ambientLight.color.setHex(0x110000); // Почти выключил фоновый свет
+            
+            // Светильники бункера стали тускло-красными, чтобы фонарик был нужен
+            levelLights.forEach(light => light.color.setHex(0xaa0000));
+
+            const artSpot = getSafeSpawnSpot(true);
+            artifact.position.set(artSpot.x, 2, artSpot.z); scene.add(artifact); artLight.position.set(artSpot.x, 2, artSpot.z); scene.add(artLight);
+
+            enemies.forEach(e => { if(e.type !== 'dasher') e.speed *= 1.5; e.damage *= 2; e.mesh.material.emissive.setHex(0x550000); });
+            for(let i=0; i<45; i++) spawnEnemy();
+        }
+
+        const enemies = [];
+        const botTypes = [
+            { type: 'classic', tex: classicTex, hp: 1, baseSpeed: 0.02, color: 0xffffff, baseDmg: 5 },
+            { type: 'dasher', tex: dasherTex, hp: 1, baseSpeed: 0.045, color: 0xffbbbb, baseDmg: 5 }, 
+            { type: 'herman', tex: hermanTex, hp: 3, baseSpeed: 0.012, color: 0xdddddd, baseDmg: 15 }  
+        ];
+
+        function spawnEnemy() {
+            const bType = botTypes[Math.floor(Math.random() * botTypes.length)]; const geo = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+            let colBoxSize = new THREE.Vector3(1.2, 1.5, 1.2); 
+            if(bType.type === 'herman') { geo.scale(1.3, 1.3, 1.3); colBoxSize = new THREE.Vector3(1.7, 1.9, 1.7); }
+            const mat = new THREE.MeshStandardMaterial({ map: bType.tex, color: bType.color });
+            const mesh = new THREE.Mesh(geo, mat); const spot = getSafeSpawnSpot(false);
+            mesh.position.set(spot.x, bType.type === 'herman' ? 1.5 : 1, spot.z); scene.add(mesh);
+            
+            let spd = bType.baseSpeed + Math.random() * 0.005; let dmg = bType.baseDmg;
+            if (phase2) { if(bType.type !== 'dasher') spd *= 1.5; dmg *= 2; mesh.material.emissive.setHex(0x550000); }
+            enemies.push({ mesh: mesh, hp: bType.hp, maxHp: bType.hp, type: bType.type, speed: spd, damage: dmg, colSize: colBoxSize });
+        }
+        for(let i=0; i<90; i++) spawnEnemy(); 
+
+        const items = [];
+        function spawnItem() {
+            const geo = new THREE.CylinderGeometry(0.2, 0.2, 0.8, 16); const mat = new THREE.MeshStandardMaterial({ map: canTex, color: 0xffffff, metalness: 0.5, emissive: 0x222222 });
+            const mesh = new THREE.Mesh(geo, mat); const spot = getSafeSpawnSpot(false); mesh.position.set(spot.x, 0.4, spot.z);
+            scene.add(mesh); items.push(mesh);
+        }
+        for(let i=0; i<15; i++) spawnItem();
+
+        const particles = []; const raycaster = new THREE.Raycaster();
+        function createExplosion(position, colorHex = 0xff0000) {
+            for(let i=0; i<15; i++) {
+                const pMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), new THREE.MeshBasicMaterial({ color: colorHex }));
+                pMesh.position.copy(position); scene.add(pMesh);
+                particles.push({ mesh: pMesh, vel: new THREE.Vector3((Math.random()-0.5)*0.5, Math.random()*0.5, (Math.random()-0.5)*0.5), life: 1.0 });
+            }
+        }
+
+        document.addEventListener('mousedown', (e) => {
+            if (e.button !== 0 || !gameActive) return; 
+            weaponImg.style.transform = 'translateY(15%) scale(0.95)'; muzzleFlash.intensity = 5;
+            setTimeout(() => { weaponImg.style.transform = 'translateY(0) scale(1)'; muzzleFlash.intensity = 0; }, 80);
+
+            raycaster.setFromCamera(new THREE.Vector2(0,0), camera);
+            const intersects = raycaster.intersectObjects(enemies.map(e => e.mesh));
+
+            if (intersects.length > 0) {
+                const hitMesh = intersects[0].object; const enemyObj = enemies.find(e => e.mesh === hitMesh);
+                if (enemyObj) {
+                    enemyObj.hp--; hitMesh.material.emissive.setHex(0x555555);
+                    setTimeout(() => hitMesh.material.emissive.setHex(phase2 ? 0x550000 : 0x000000), 100);
+
+                    if(enemyObj.hp <= 0) {
+                        createExplosion(hitMesh.position, enemyObj.maxHp > 1 ? 0x888888 : 0xff0000);
+                        scene.remove(hitMesh); enemies.splice(enemies.indexOf(enemyObj), 1);
+                        if (!artifactSpawned) {
+                            if (kills[enemyObj.type] < targets[enemyObj.type]) { kills[enemyObj.type]++; updateObjectivesUI(); }
+                            if (kills.classic >= targets.classic && kills.dasher >= targets.dasher && kills.herman >= targets.herman) spawnArtifact();
+                        }
+                        setTimeout(spawnEnemy, 1500); 
+                    }
+                }
+            }
+        });
+
+        let prevTime = performance.now();
+        function animate() {
+            requestAnimationFrame(animate); const time = performance.now(); const delta = (time - prevTime) / 1000; prevTime = time;
+
+            if (artifactSpawned) {
+                artifact.rotation.y += 1.5 * delta; artifact.rotation.x += 1 * delta; artifact.position.y = 2 + Math.sin(time * 0.003) * 0.3; 
+                
+                // В красной фазе фонарик может начать слегка мерцать (эффект садящейся батарейки)
+                if(Math.random() < 0.01) { // 1% шанс мерцания каждый кадр
+                    flashlight.intensity = 0.5; // Сброс яркости
+                    setTimeout(() => flashlight.intensity = 2, 50); // Обратно через 50мс
+                }
+
+                // Сделал стационарные лампы намного тусклее в пульсации (база 0.6)
+                levelLights.forEach(light => light.intensity = 0.6 + Math.abs(Math.sin(time * 0.005)) * 1.0);
+                arrowGroup.position.copy(camera.position); arrowGroup.rotation.copy(camera.rotation);
+                arrowGroup.translateZ(-1.5); arrowGroup.translateY(0.2); arrowGroup.lookAt(artifact.position);
+            }
+
+            if (gameActive) {
+                const oldX = camera.position.x; const oldZ = camera.position.z;
+                velocity.x -= velocity.x * 10.0 * delta; velocity.z -= velocity.z * 10.0 * delta;
+                direction.z = Number(moveState.forward) - Number(moveState.backward); direction.x = Number(moveState.right) - Number(moveState.left); direction.normalize();
+
+                let isMoving = (moveState.forward || moveState.backward || moveState.left || moveState.right);
+                if (moveState.sprint && isMoving) {
+                    if (!isSprinting && playerStamina < 30) { isSprinting = false; } else if (playerStamina > 0) { isSprinting = true; } else { isSprinting = false; }
+                } else { isSprinting = false; }
+
+                if (isSprinting) {
+                    let drain = 6 * delta; if (phase2) drain *= 1.6; 
+                    playerStamina = Math.max(0, playerStamina - drain); if (playerStamina <= 0) isSprinting = false; 
+                } else {
+                    let regen = 4 * delta; if (phase2) regen *= 0.85; 
+                    playerStamina = Math.min(100, playerStamina + regen);
+                }
+                
+                staminaElement.innerText = Math.floor(playerStamina);
+                if (playerStamina < 30 && !isSprinting) { staminaElement.style.color = '#ff5555'; } else { staminaElement.style.color = '#00bbff'; }
+
+                const moveSpeed = isSprinting ? 80.0 : 40.0;
+                if (moveState.forward || moveState.backward) velocity.z -= direction.z * moveSpeed * delta;
+                if (moveState.left || moveState.right) velocity.x -= direction.x * moveSpeed * delta;
+
+                controls.moveRight(-velocity.x * delta); controls.moveForward(-velocity.z * delta);
+
+                const playerBox = new THREE.Box3().setFromCenterAndSize(camera.position, new THREE.Vector3(1.5, 2, 1.5));
+                let collision = false; for(let w of wallsBoxes) { if (playerBox.intersectsBox(w)) { collision = true; break; } }
+                if (collision) { camera.position.x = oldX; camera.position.z = oldZ; velocity.x = 0; velocity.z = 0; }
+
+                if (isMoving) {
+                    const bobMult = isSprinting ? 1.5 : 1; 
+                    weaponImg.style.marginBottom = `${Math.sin(time * (isSprinting ? 0.015 : 0.01)) * 2 * bobMult}px`; weaponImg.style.marginLeft = `${Math.cos(time * (isSprinting ? 0.008 : 0.005)) * 5 * bobMult}px`;
+                } else { weaponImg.style.marginBottom = '0px'; weaponImg.style.marginLeft = '0px'; }
+
+                if (artifactSpawned && camera.position.distanceTo(artifact.position) < 2.5) { gameActive = false; controls.unlock(); document.getElementById('win-screen').style.display = 'flex'; }
+
+                enemies.forEach((enemy) => {
+                    const dir = new THREE.Vector3(); dir.subVectors(camera.position, enemy.mesh.position).normalize(); dir.y = 0; 
+                    const separation = new THREE.Vector3(); let tooCloseCount = 0;
+                    for(let other of enemies) {
+                        if(other !== enemy) {
+                            let d = enemy.mesh.position.distanceTo(other.mesh.position);
+                            if(d < 2.5) { 
+                                let diff = new THREE.Vector3().subVectors(enemy.mesh.position, other.mesh.position);
+                                diff.normalize().divideScalar(d || 0.1); separation.add(diff); tooCloseCount++;
+                            }
+                        }
+                    }
+                    if (tooCloseCount > 0) { separation.multiplyScalar(0.15); dir.add(separation).normalize(); }
+
+                    const nextX = enemy.mesh.position.x + dir.x * enemy.speed; const nextZ = enemy.mesh.position.z + dir.z * enemy.speed;
+                    const boxX = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(nextX, 1, enemy.mesh.position.z), enemy.colSize);
+                    let colX = false; for(let w of wallsBoxes) { if(boxX.intersectsBox(w)) { colX = true; break; } }
+                    if(!colX) enemy.mesh.position.x = nextX; 
+
+                    const boxZ = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(enemy.mesh.position.x, 1, nextZ), enemy.colSize);
+                    let colZ = false; for(let w of wallsBoxes) { if(boxZ.intersectsBox(w)) { colZ = true; break; } }
+                    if(!colZ) enemy.mesh.position.z = nextZ; 
+
+                    enemy.mesh.lookAt(camera.position.x, enemy.mesh.position.y, camera.position.z);
+                    if (enemy.mesh.position.distanceTo(camera.position) < 1.6) if(time % 1000 < 50) updateHP(-enemy.damage); 
+                });
+
+                for(let i = items.length - 1; i >= 0; i--) {
+                    const item = items[i]; item.rotation.y += 1 * delta; 
+                    if (item.position.distanceTo(camera.position) < 2) {
+                        if (playerHP < 100 || playerStamina < 100) { if (playerHP < 100) updateHP(30); playerStamina = 100; scene.remove(item); items.splice(i, 1); setTimeout(spawnItem, 5000); }
+                    }
+                }
+
+                for(let i = particles.length - 1; i >= 0; i--) {
+                    const p = particles[i]; p.mesh.position.add(p.vel); p.vel.y -= 2 * delta; p.life -= delta;
+                    if(p.life <= 0) { scene.remove(p.mesh); particles.splice(i, 1); }
+                }
+            }
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+        animate();
+    </script>
+</body>
+</html>
